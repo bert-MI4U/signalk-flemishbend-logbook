@@ -1,0 +1,17 @@
+{
+  "name": "Sailing Log & Analysis",
+  "short_name": "Sailing Log",
+  "description": "Automatic sailing log and analysis: tracks, voyages, crew, engine, weather, replay and performance",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a1420",
+  "theme_color": "#2dd4bf",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

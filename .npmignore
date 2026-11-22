@@ -1,0 +1,7 @@
+*.log
+*.log.gz
+*.events.json
+*.png
+voyages.json
+generate-sample.js
+.DS_Store

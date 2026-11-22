@@ -1,0 +1,50 @@
+{
+  "name": "signalk-nmea0183-logger",
+  "version": "2.10.5",
+  "description": "Automatic sailing log and analysis for Signal K: NMEA0183 logging, GPS tracks and voyages, anchoring and places, crew, engine hours and maintenance, weather, replay, tack/gybe and polar performance analysis, GPX/CSV/PDF export, back-up and full offline use",
+  "keywords": [
+    "signalk-node-server-plugin",
+    "signalk-webapp",
+    "signalk-category-utility",
+    "signalk-category-nmea-0183",
+    "nmea0183",
+    "sailing",
+    "logbook",
+    "logger",
+    "voyage",
+    "track",
+    "analysis",
+    "polar",
+    "tack",
+    "replay",
+    "gps",
+    "ais",
+    "dsc",
+    "marine"
+  ],
+  "author": "TinkerSailor",
+  "license": "MIT",
+  "main": "index.js",
+  "signalk-plugin-enabled-by-default": false,
+  "files": [
+    "index.js",
+    "lib/",
+    "lang/",
+    "scripts/",
+    "public/",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "leaflet": "1.9.4"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check-lang": "node scripts/check-lang.js"
+  },
+  "signalk": {
+    "appIcon": "./icon.svg",
+    "displayName": "Sailing Log & Analysis"
+  }
+}
