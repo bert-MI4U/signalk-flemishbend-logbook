@@ -46,7 +46,7 @@
   "signalk": {
     "appIcon": "./icon.svg",
     "displayName": "Sailing Log & Analysis (BvH)"
-  }
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bert-MI4U/signalk-flemishbend-logbook.git"
