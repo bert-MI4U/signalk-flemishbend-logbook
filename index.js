@@ -15,7 +15,7 @@ const PKG_VERSION = (() => { try { return require('./package.json').version; } c
 
 module.exports = function (app) {
   const plugin = {};
-  plugin.id = 'signalk-nmea0183-logger';
+  plugin.id = 'signalk-flemishbend-logbook';
   plugin.name = C.APP_NAME;
   plugin.description = 'Automatic sailing log and analysis: NMEA0183 logging, GPS tracks and voyages, crew, engine hours, weather, replay, tack/gybe and polar performance analysis.';
 
