@@ -1,8 +1,8 @@
 # Sailing Log & Analysis (BvH)
 
-*(npm package: `signalk-nmea0183-logger`)*
+*(npm package: `signalk-logbook`)*
 
-**Automatic sailing log and analysis for Signal K.** Logs NMEA0183 data and turns it into GPS tracks, voyages, events, anchoring and mooring, named places, crew, engine hours and maintenance, weather, replay, tack/gybe and polar performance analysis, with GPX/CSV/PDF export, back-up and full offline use.
+**My own Automatic sailing log and analysis for Signal K.** Logs NMEA0183 data and turns it into GPS tracks, voyages, events, anchoring and mooring, named places, crew, engine hours and maintenance, weather, replay, tack/gybe and polar performance analysis, with GPX/CSV/PDF export, back-up and full offline use.
 
 A complete sailing logbook as a SignalK plugin. It runs on a Raspberry Pi and is used as a mobile-first web app (PWA) from any phone, tablet or laptop on the boat's network.
 
