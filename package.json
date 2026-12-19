@@ -1,5 +1,5 @@
 {
-  "name": "signalk-nmea0183-logger",
+  "name": "signalk-flemishbend-logbook",
   "version": "2.10.5",
   "description": "Automatic sailing log and analysis for Signal K: NMEA0183 logging, GPS tracks and voyages, anchoring and places, crew, engine hours and maintenance, weather, replay, tack/gybe and polar performance analysis, GPX/CSV/PDF export, back-up and full offline use",
   "keywords": [
@@ -46,5 +46,9 @@
   "signalk": {
     "appIcon": "./icon.svg",
     "displayName": "Sailing Log & Analysis (BvH)"
+  }
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bert-MI4U/signalk-logbook.git"
   }
 }
