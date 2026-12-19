@@ -1,4 +1,4 @@
-# Sailing Log & Analysis
+# Sailing Log & Analysis (BvH)
 
 *(npm package: `signalk-nmea0183-logger`)*
 
