@@ -1,6 +1,8 @@
 # Sailing Log & Analysis (BvH)
 
-*(npm package: `signalk-logbook`)*
+*(npm package: `signalk-flemishbend-logbook`)*
+
+Fork created to improve the current version. I sail a catamaran so need logging for 2 engines, multiple tanks, 4 battery banks, etc. Will try to extend the existing code to accommodate for that.
 
 **My own Automatic sailing log and analysis for Signal K.** Logs NMEA0183 data and turns it into GPS tracks, voyages, events, anchoring and mooring, named places, crew, engine hours and maintenance, weather, replay, tack/gybe and polar performance analysis, with GPX/CSV/PDF export, back-up and full offline use.
 
