@@ -108,24 +108,56 @@ Manual engine start/stop events are paired across days, so a start at 23:30 and 
 
 ## Installation
 
-### Via SignalK Appstore
-Search for `signalk-nmea0183-logger` in the SignalK Appstore.
+This custom fork is not currently available by the old Appstore package name
+`signalk-nmea0183-logger`, and it is not currently published in npm as
+`signalk-flemishbend-logbook`. Install it directly from this GitHub repository.
 
-### Via npm
+### Recommended: npm install from GitHub
+
+On the SignalK server (for example a Raspberry Pi), run:
+
 ```bash
 cd ~/.signalk
-npm install signalk-nmea0183-logger
+npm install --omit=dev git+https://github.com/bert-MI4U/signalk-flemishbend-logbook.git#main
 sudo systemctl restart signalk
 ```
 
-### Manual
-Copy the plugin folder to `~/.signalk/node_modules/signalk-nmea0183-logger`, then:
+The package folder is created at
+`~/.signalk/node_modules/signalk-flemishbend-logbook`. Npm installs the
+`leaflet` dependency used by the local, offline map.
+
+To update the custom fork later:
+
 ```bash
-cd ~/.signalk/node_modules/signalk-nmea0183-logger
+cd ~/.signalk
+npm install --omit=dev git+https://github.com/bert-MI4U/signalk-flemishbend-logbook.git#main
+sudo systemctl restart signalk
+```
+
+### Alternative: clone directly
+
+Use this when you want to work on or modify the plugin source:
+
+```bash
+mkdir -p ~/.signalk/node_modules
+git clone --depth 1 https://github.com/bert-MI4U/signalk-flemishbend-logbook.git \
+  ~/.signalk/node_modules/signalk-flemishbend-logbook
+cd ~/.signalk/node_modules/signalk-flemishbend-logbook
 npm install --omit=dev
 sudo systemctl restart signalk
 ```
-`npm install` fetches Leaflet, which the app serves locally so the map works offline.
+
+Do not copy the repository on top of an existing plugin folder. If
+`signalk-flemishbend-logbook` is already present, remove or move that folder
+before cloning so npm and SignalK use one consistent installation.
+
+Once this package is published to npm, it can also be installed normally with:
+
+```bash
+cd ~/.signalk
+npm install signalk-flemishbend-logbook --omit=dev
+sudo systemctl restart signalk
+```
 
 ## Configuration
 
