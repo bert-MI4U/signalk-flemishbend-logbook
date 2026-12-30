@@ -36,7 +36,7 @@
   "batteryLowId": "Accu laag: {0}V (< {1}V) {2}",
   "batteryRecover": "Accu herstel: {0}V",
   "batteryRecoverId": "Accu herstel: {0}V {1}",
-  "title": "Sailing Log",
+  "title": "signalk-flemishbend-logbook",
   "back": "Terug",
   "view": "Bekijk",
   "delete": "Verwijder",
@@ -435,7 +435,7 @@
   "backupDonePartly": "Opgeslagen op de Pi, maar niet overal: {0}",
   "backupFailed": "Back-up mislukt",
   "backupRestored": "{0} bestanden hersteld",
-  "backupBadFile": "Dit is geen Sailing Log back-upbestand",
+  "backupBadFile": "Dit is geen signalk-flemishbend-logbook-back-upbestand",
   "backupDownloadLogs": "Back-up downloaden met alle logs",
   "backupDownloadLogsHint": "Eén ZIP: het back-upbestand plus {0} logbestanden (ongeveer {1} MB). Kan even duren; laat de app open staan."
 }

@@ -1,4 +1,4 @@
-// Sailing Log & Analysis — JSON parsing worker
+// signalk-flemishbend-logbook — JSON parsing worker
 // Off-loads JSON.parse for large stats responses to keep UI responsive.
 // Main thread sends a string, worker returns the parsed object.
 

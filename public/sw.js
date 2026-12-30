@@ -1,4 +1,4 @@
-// Sailing Log & Analysis — Service Worker
+// signalk-flemishbend-logbook — Service Worker
 // Bump CACHE_NAME on every release so clients pick up new assets.
 const CACHE_NAME = 'sailing-log-v57';
 const DATA_CACHE = 'sailing-log-data-v1';

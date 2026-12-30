@@ -1,4 +1,4 @@
-# Sailing Log & Analysis (BvH)
+# signalk-flemishbend-logbook
 
 *(npm package: `signalk-flemishbend-logbook`)*
 
@@ -8,7 +8,7 @@ Fork created to improve the current version. I sail a catamaran so need logging 
 
 A complete sailing logbook as a SignalK plugin. It runs on a Raspberry Pi and is used as a mobile-first web app (PWA) from any phone, tablet or laptop on the boat's network.
 
-> The package keeps its original name `signalk-nmea0183-logger` (and plugin id) so existing installations, their configuration and their log data keep working unchanged.
+> Existing installations keep their legacy data directory and storage format unchanged. This package uses the plugin id `signalk-flemishbend-logbook` and remains compatible with `signalk-nmea0183-logger` configuration and log data.
 
 ## Features
 
@@ -75,7 +75,7 @@ A complete sailing logbook as a SignalK plugin. It runs on a Raspberry Pi and is
 - Three-layer statistics cache (memory, disk, parse) with background building; "Build stats cache" in Settings prepares all logs for instant loading
 - Light and dark theme (high contrast for sunlight), compact view, units per device (knots/km/h/m/s, nm/km, m/ft/fathom, °C/°F, wind in kn, m/s or Beaufort, hPa/inHg), timezone choice
 - Per-device language and number format (decimal comma in Dutch); languages are JSON files anyone can add (see *Adding a language*)
-- SignalK integration: events published as notifications (`notifications.plugins.nmea0183-logger.*`), trip statistics published to the SignalK data model, public API on its own port plus an authenticated router API
+- SignalK integration: events published to `notifications.plugins.signalk-flemishbend-logbook.*` and legacy `notifications.plugins.nmea0183-logger.*`, trip statistics published to the SignalK data model, public API on its own port plus an authenticated router API
 
 ## Language
 
@@ -161,7 +161,7 @@ sudo systemctl restart signalk
 
 ## Configuration
 
-Enable the plugin in SignalK Admin → Plugin Config → Sailing Log & Analysis. Access the web UI at `http://your-pi:3033`.
+Enable the plugin in SignalK Admin → Plugin Config → signalk-flemishbend-logbook. Access the web UI at `http://your-pi:3033`.
 
 Key settings:
 - **Input source**: NMEA0183 (direct) or SignalK (universal)
@@ -175,10 +175,23 @@ Key settings:
 
 Everything else (language, units, theme, timezone) is set per device in the web app under Settings.
 
+### Historical timestamps
+
+In **SignalK universal** input mode, an observation timestamp supplied by the Signal K delta is preserved for historical replay. This timestamp is used as the primary trackpoint time and for RMC/GPS date fields in generated NMEA sentences.
+
+The plugin distinguishes:
+
+- **Observation timestamp:** the timestamp attached to the Signal K value or delta. It is used for historical trackpoints and replay calculations.
+- **Delta timestamp:** the timestamp supplied on a Signal K update.
+- **Reception timestamp:** the local wall-clock time at which the plugin received a value. It is used only for operational timers and fallback behavior.
+- **Inferred timestamp:** the reception timestamp when no valid observation or delta timestamp is available. This is marked as an inferred fallback.
+
+Historical replay writes into a log file named from the observation date rather than the current server date. This prevents replay from overwriting the live log. If a timestamp is missing, the plugin uses reception time and logs the fallback as inferred.
+
 ## File structure
 
 ```
-signalk-nmea0183-logger/
+signalk-flemishbend-logbook/
 ├── index.js              Plugin lifecycle, HTTP server, APIs
 ├── package.json
 ├── lib/
@@ -208,7 +221,9 @@ signalk-nmea0183-logger/
 
 ## Data storage
 
-All data is stored in `~/.signalk/plugin-config-data/signalk-nmea0183-logger/nmea0183-logs/`:
+Legacy installations retain data in `~/.signalk/plugin-config-data/signalk-nmea0183-logger/nmea0183-logs/`.
+New installations use the package/plugin data directory `~/.signalk/plugin-config-data/signalk-flemishbend-logbook/nmea0183-logs/`.
+The `nmea0183-*` filenames and JSON sidecars are preserved in both cases:
 
 | File | Content |
 |---|---|
@@ -255,7 +270,8 @@ All data is stored in `~/.signalk/plugin-config-data/signalk-nmea0183-logger/nme
 | POST | `/api/backup/save`, `/api/backup/restore` | Make or restore a back-up |
 
 ### SignalK router (authenticated)
-Read-only endpoints are also available at `/plugins/signalk-nmea0183-logger/api/...`.
+Read-only endpoints are available at `/plugins/signalk-flemishbend-logbook/api/...`.
+The legacy `/plugins/signalk-nmea0183-logger/api/...` router path may remain available while migrating an existing installation.
 
 ## Roadmap
 

@@ -5,6 +5,12 @@ const http = require('http');
 const zlib = require('zlib');
 const { generateChecksum } = require('./lib/checksum');
 const C = require('./lib/constants');
+const {
+  chooseObservationTimestamp,
+  timestampFromSignalKState,
+  timestampForLogFilename,
+  nmeaDateTime
+} = require('./lib/timestamps');
 
 // Translations live in lang/*.json (and <logDirectory>/lang/*.json) — add a language there, not here.
 const { LANG, tr, trRaw, fmtNum, eventText, localizeEvents, loadLanguages } = require('./lib/i18n');
@@ -17,7 +23,7 @@ module.exports = function (app) {
   const plugin = {};
   plugin.id = 'signalk-flemishbend-logbook';
   plugin.name = C.APP_NAME;
-  plugin.description = 'Automatic sailing log and analysis: NMEA0183 logging, GPS tracks and voyages, crew, engine hours, weather, replay, tack/gybe and polar performance analysis.';
+  plugin.description = 'signalk-flemishbend-logbook: automatic sailing log and analysis: NMEA0183 logging, GPS tracks and voyages, crew, engine hours, weather, replay, tack/gybe and polar performance analysis.';
 
   // Header title: the user's own displayTitle, unless it is still the old default
   // (saved into the config file by earlier versions of the Plugin Config form).
@@ -68,6 +74,7 @@ module.exports = function (app) {
 
   // ── Delta input system (SignalK universal mode) ──────────────────
   let deltaState = {};   // accumulated latest values from SignalK
+  let deltaMetadata = {}; // path -> observation/delta/reception/source metadata
   let deltaInterval = null;
   let deltaUnsubscribes = [];
 
@@ -97,9 +104,10 @@ module.exports = function (app) {
    */
   function generateDeltaSentences() {
     const s = deltaState;
-    const now = new Date();
-    const hhmmss = pad2(now.getUTCHours()) + pad2(now.getUTCMinutes()) + pad2(now.getUTCSeconds());
-    const ddmmyy = pad2(now.getUTCDate()) + pad2(now.getUTCMonth() + 1) + String(now.getUTCFullYear()).slice(2);
+    const positionMeta = deltaMetadata['navigation.position'];
+    const positionTimestamp = chooseObservationTimestamp(positionMeta);
+    const sentenceTimestamp = positionTimestamp ? positionTimestamp.toISOString() : new Date().toISOString();
+    const { hhmmss, ddmmyy } = nmeaDateTime(sentenceTimestamp);
     const sentences = [];
 
     // RMC — position, speed, course
@@ -219,7 +227,7 @@ module.exports = function (app) {
 
     // Write all generated sentences
     for (const sentence of sentences) {
-      handleSentence(sentence);
+      handleSentence(sentence, sentenceTimestamp);
     }
   }
 
@@ -230,6 +238,7 @@ module.exports = function (app) {
    */
   function startDeltaInput() {
     deltaState = {};
+    deltaMetadata = {};
     const bus = app.streambundle;
     if (!bus) {
       app.error('SignalK streambundle not available — falling back to NMEA0183');
@@ -267,8 +276,20 @@ module.exports = function (app) {
       try {
         const stream = bus.getSelfStream(skPath);
         if (stream) {
-          deltaUnsubscribes.push(stream.onValue(v => {
-            if (v !== null && v !== undefined) handler(v);
+          deltaUnsubscribes.push(stream.onValue((v, ...args) => {
+            if (v !== null && v !== undefined) {
+              const receptionTimestamp = new Date();
+              let state = null;
+              try {
+                state = typeof app.getSelfPath === 'function' ? app.getSelfPath(skPath) : null;
+              } catch (e) { state = null; }
+              if ((!state || !state.timestamp) && args[0]) {
+                state = { timestamp: args[0], value: v };
+              }
+              const meta = timestampFromSignalKState(state, receptionTimestamp);
+              deltaMetadata[skPath] = meta;
+              handler(v);
+            }
           }));
         }
       } catch (e) { app.debug(`Delta: could not subscribe to ${skPath}: ${e.message}`); }
@@ -279,7 +300,13 @@ module.exports = function (app) {
       const propStream = bus.getSelfStream('propulsion.0.revolutions');
       if (propStream) {
         deltaUnsubscribes.push(propStream.onValue(v => {
-          if (v !== null && v !== undefined) deltaState.rpm = v * 60; // Hz to RPM
+          if (v !== null && v !== undefined) {
+            deltaState.rpm = v * 60; // Hz to RPM
+            let state = null;
+            try { state = app.getSelfPath('propulsion.0.revolutions'); } catch (e) {}
+            deltaMetadata['propulsion.0.revolutions'] =
+              timestampFromSignalKState(state, new Date());
+          }
         }));
       }
     } catch (e) { app.debug(`Delta: propulsion subscribe failed: ${e.message}`); }
@@ -289,7 +316,13 @@ module.exports = function (app) {
       const battStream = bus.getSelfStream('electrical.batteries.0.voltage');
       if (battStream) {
         deltaUnsubscribes.push(battStream.onValue(v => {
-          if (v !== null && v !== undefined) deltaState.batteryVoltage = v;
+          if (v !== null && v !== undefined) {
+            deltaState.batteryVoltage = v;
+            let state = null;
+            try { state = app.getSelfPath('electrical.batteries.0.voltage'); } catch (e) {}
+            deltaMetadata['electrical.batteries.0.voltage'] =
+              timestampFromSignalKState(state, new Date());
+          }
         }));
       }
     } catch (e) { app.debug(`Delta: battery subscribe failed: ${e.message}`); }
@@ -345,7 +378,11 @@ module.exports = function (app) {
             const cogDeg = (cog !== null && cog !== undefined) ? (cog * 180 / Math.PI).toFixed(1) : '';
             // Generate $SKAIS sentence
             const sentence = generateChecksum(`$SKAIS,${mmsi},${latToNmea(pos.latitude)},${lonToNmea(pos.longitude)},${sogKn},${cogDeg}`);
-            handleSentence(sentence);
+            const observationTimestamp = vessel.navigation &&
+              vessel.navigation.position && vessel.navigation.position.timestamp
+              ? vessel.navigation.position.timestamp
+              : null;
+            handleSentence(sentence, observationTimestamp);
             aisVesselState[mmsi] = { lastSent: now };
           }
         } catch (e) { /* vessels API not available yet */ }
@@ -368,8 +405,13 @@ module.exports = function (app) {
   }
 
   // ── Core logging ────────────────────────────────────────────────
-  function getDateString() { return new Date().toISOString().split('T')[0]; }
-  function getTimestamp() { return new Date().toISOString(); }
+  function getDateString(observationTimestamp) {
+    return timestampForLogFilename(observationTimestamp);
+  }
+  function getTimestamp(observationTimestamp) {
+    const date = observationTimestamp ? new Date(observationTimestamp) : new Date();
+    return Number.isFinite(date.getTime()) ? date.toISOString() : new Date().toISOString();
+  }
   function exType(s) { if (!s || s.length < 6) return 'UNKNOWN'; const m = s.trim().match(/^[!$]([A-Z]{2})([A-Z]{2,4})/); return m ? m[2] : 'UNKNOWN'; }
   function exFull(s) { if (!s || s.length < 6) return 'UNKNOWN'; const m = s.trim().match(/^[!$]([A-Z]{2,5})/); return m ? m[1] : 'UNKNOWN'; }
 
@@ -448,8 +490,8 @@ module.exports = function (app) {
     });
   }
 
-  function getWriteStream() {
-    const today = getDateString(); const maxBytes = (config.maxFileSizeMB || 0) * 1024 * 1024;
+  function getWriteStream(observationTimestamp) {
+    const today = getDateString(observationTimestamp); const maxBytes = (config.maxFileSizeMB || 0) * 1024 * 1024;
     let needNew = false;
     if (currentLogDate !== today) { needNew = true; currentFilePart = 0; }
     else if (maxBytes > 0 && currentFileSize >= maxBytes) { needNew = true; currentFilePart++; }
@@ -480,14 +522,16 @@ module.exports = function (app) {
    * write to log file with timestamp, and update sentence stats.
    * @param {string} s - Raw NMEA0183 sentence
    */
-  function handleSentence(s) {
+  function handleSentence(s, observationTimestamp) {
     if (!s || typeof s !== 'string') return;
     const sentenceType = exType(s); const fullId = exFull(s);
     sentenceStats[fullId] = (sentenceStats[fullId] || 0) + 1;
     if (!shouldLog(sentenceType)) return;
     if (isThrottled(s, sentenceType)) return;
-    const stream = getWriteStream(); if (!stream) return;
-    const line = config.includeTimestamp ? `${getTimestamp()} ${s.trim()}\n` : `${s.trim()}\n`;
+    const stream = getWriteStream(observationTimestamp); if (!stream) return;
+    const line = config.includeTimestamp
+      ? `${getTimestamp(observationTimestamp)} ${s.trim()}\n`
+      : `${s.trim()}\n`;
     stream.write(line); currentFileSize += Buffer.byteLength(line);
     lastSentenceTime = Date.now();
   }
@@ -496,28 +540,34 @@ module.exports = function (app) {
 
   /**
    * Publish an event as a SignalK notification.
-   * Path: notifications.plugins.nmea0183-logger.{type}
+   * Primary path: notifications.plugins.signalk-flemishbend-logbook.{type}
+   * Legacy path: notifications.plugins.nmea0183-logger.{type}
    * This allows other SignalK plugins, webapps, and KIP to react to events.
    */
   function publishNotification(event) {
     if (!event || !event.type) return;
     try {
-      const notifPath = `notifications.plugins.nmea0183-logger.${event.type}`;
+      const notifPaths = [
+        `notifications.plugins.signalk-flemishbend-logbook.${event.type}`,
+        `notifications.plugins.nmea0183-logger.${event.type}`
+      ];
       const state = (event.type === 'dsc' || event.type === 'battery') ? 'alert' :
                     (event.type === 'engine') ? 'normal' : 'normal';
-      app.handleMessage(plugin.id, {
-        updates: [{
-          values: [{
-            path: notifPath,
-            value: {
-              state,
-              method: ['visual'],
-              message: eventText(event, lang()) || event.type,
-              timestamp: event.time || new Date().toISOString()
-            }
+      for (const notifPath of notifPaths) {
+        app.handleMessage(plugin.id, {
+          updates: [{
+            values: [{
+              path: notifPath,
+              value: {
+                state,
+                method: ['visual'],
+                message: eventText(event, lang()) || event.type,
+                timestamp: event.time || new Date().toISOString()
+              }
+            }]
           }]
-        }]
-      });
+        });
+      }
     } catch (e) { app.debug(`Notification publish failed: ${e.message}`); }
   }
 
@@ -3568,7 +3618,7 @@ module.exports = function (app) {
     tileCache = createTileCache({
       dir: path.join(logDir, 'tile-cache'),
       maxMb: () => config.tileCacheMaxMb,
-      userAgent: 'signalk-nmea0183-logger/' + (PKG_VERSION || '') + ' (SignalK plugin; private boat logbook)',
+      userAgent: 'signalk-flemishbend-logbook/' + (PKG_VERSION || '') + ' (legacy-compatible SignalK plugin; private boat logbook)',
       log: m => app.debug(m)
     });
     tileCache.start();

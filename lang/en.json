@@ -36,7 +36,7 @@
   "batteryLowId": "Battery low: {0}V (< {1}V) {2}",
   "batteryRecover": "Battery recovered: {0}V",
   "batteryRecoverId": "Battery recovered: {0}V {1}",
-  "title": "Sailing Log",
+  "title": "signalk-flemishbend-logbook",
   "back": "Back",
   "view": "View",
   "delete": "Delete",
@@ -435,7 +435,7 @@
   "backupDonePartly": "Saved on the Pi, but not everywhere: {0}",
   "backupFailed": "Back-up failed",
   "backupRestored": "Restored {0} files",
-  "backupBadFile": "This is not a Sailing Log back-up file",
+  "backupBadFile": "This is not a signalk-flemishbend-logbook back-up file",
   "backupDownloadLogs": "Download back-up with all logs",
   "backupDownloadLogsHint": "One ZIP: the back-up file plus {0} log files (about {1} MB). Can take a while; keep the app open."
 }

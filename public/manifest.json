@@ -1,6 +1,6 @@
 {
-  "name": "Sailing Log & Analysis",
-  "short_name": "Sailing Log",
+  "name": "signalk-flemishbend-logbook",
+  "short_name": "signalk-flemishbend-logbook",
   "description": "Automatic sailing log and analysis: tracks, voyages, crew, engine, weather, replay and performance",
   "start_url": "/",
   "display": "standalone",
