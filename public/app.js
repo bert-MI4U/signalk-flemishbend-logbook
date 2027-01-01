@@ -33,9 +33,9 @@ function rpBarRenderFrame(idx) {
   RP.idx = Math.max(0, Math.min(RP.frames.length - 1, Math.round(idx)));
   const f = RP.frames[RP.idx];
 
-  // Slider
+  // Slider (one step per track point)
   const slider = document.getElementById('rp-bar-slider');
-  if (slider) slider.value = Math.round(RP.idx / (RP.frames.length - 1) * 1000);
+  if (slider) slider.value = RP.idx;
 
   // Time
   const tnow = document.getElementById('rp-bar-tnow');
@@ -44,15 +44,9 @@ function rpBarRenderFrame(idx) {
   // Instrument bar
   const inst = document.getElementById('rp-bar-inst');
   if (inst) {
-    const fmt1 = v => v != null ? nf((+v),1) + 'kn' : '—';
-    const fmt0 = v => v != null ? Math.round(+v) + '°' : '—';
-    const awaC = f.awa != null ? (+f.awa >= 0 ? '#22c55e' : '#f87171') : 'inherit';
-    inst.innerHTML =
-      `<span>SOG <b>${fmt1(f.sog)}</b></span>` +
-      `<span style="color:${awaC}">AWA <b>${fmt0(f.awa)}</b></span>` +
-      `<span>TWS <b>${fmt1(f.tws)}</b></span>` +
-      (f.depth != null ? `<span>🏊 <b>${nf((+f.depth),1)}m</b></span>` : '');
+    inst.innerHTML = f.depth != null ? `<span>🏊 <b>${nf((+f.depth),1)}m</b></span>` : '';
   }
+  rpBarRenderTable();
 
   // Map: move boat marker
   if (leafletMap && f.lat && f.lon) {
@@ -69,6 +63,47 @@ function rpBarRenderFrame(idx) {
       RP.polyDone.setLatLngs(pts);
     }
   }
+}
+
+/** Position in degrees and decimal minutes, e.g. 51°31.234′N 3°58.123′E. */
+function rpFmtPos(lat, lon) {
+  const part = (v, pos, neg) => {
+    const total = Math.round(Math.abs(v) * 60000) / 1000;
+    const deg = Math.floor(total / 60);
+    return deg + '°' + nf(total - deg * 60, 3) + '′' + (v < 0 ? neg : pos);
+  };
+  return part(lat, 'N', 'S') + ' ' + part(lon, 'E', 'W');
+}
+
+/** Three track points under the slider; the selected one is always in the middle. */
+function rpBarRenderTable() {
+  const el = document.getElementById('rp-bar-table');
+  if (!el) return;
+  const speed = v => v != null ? nf(cvtSpeed(+v), 1) + uSpeed() : '—';
+  const wind = v => v != null ? nf(cvtWind(+v), P.windUnit === 'bft' ? 0 : 1) + uWind() : '—';
+  const dist = v => v != null ? nf(cvtDist(+v), 2) + uDist() : '—';
+  const deg = v => v != null ? Math.round(+v) + '°' : '—';
+  const cols = [
+    [t('position'), f => rpFmtPos(f.lat, f.lon)],
+    ['LOG', f => dist(f.log)],
+    ['SOG', f => speed(f.sog)],
+    ['COG', f => deg(f.cog)],
+    ['STW', f => speed(f.stw)],
+    ['HDG', f => deg(f.hdg)],
+    ['TWS', f => wind(f.tws)],
+    ['TWD', f => deg(f.twd)],
+    ['AWS', f => wind(f.aws)],
+    ['AWA', f => deg(f.awa), f => f.awa != null ? (+f.awa >= 0 ? '#22c55e' : '#f87171') : ''],
+    [t('distance'), f => dist(f.dist)]
+  ];
+  const row = offset => {
+    const f = RP.frames[RP.idx + offset];
+    return `<tr${offset === 0 ? ' class="sel"' : ''}>` + cols.map(([, value, color]) =>
+      f ? `<td${color && color(f) ? ` style="color:${color(f)}"` : ''}>${value(f)}</td>` : '<td>&nbsp;</td>'
+    ).join('') + '</tr>';
+  };
+  el.innerHTML = `<table><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead>` +
+    `<tbody>${[-1, 0, 1].map(row).join('')}</tbody></table>`;
 }
 
 function rpBarStop() {
@@ -1735,6 +1770,7 @@ async function viewFile(fn){return guard(async()=>{
           <button class="btn btn-sm rp-speed" id="rp-bs60" onclick="rpBarSpeed(60)">60×</button>
           <span class="rp-bar-inst" id="rp-bar-inst"></span>
         </div>
+        <div class="rp-bar-table" id="rp-bar-table"></div>
       </div>
     </div>`;
   } else {
@@ -1760,6 +1796,7 @@ async function viewFile(fn){return guard(async()=>{
     h+=sgSec(t('wind'));
     h+=sg(t('twsAvg'),cvtWind(stats.twsAvgKn),uWind());
     h+=sg(t('twsMax'),cvtWind(stats.twsMaxKn),uWind());
+    h+=sg(t('twdAvg'),stats.twdAvgDeg,'°');
     h+=sg(t('twaAvg'),stats.twaAvgDeg,'°');
     h+=sg(t('twaMin'),stats.twaMinDeg,'°');
     h+=sg(t('twaMax'),stats.twaMaxDeg,'°');
@@ -2097,9 +2134,10 @@ function rpBarPreload(fn) {
     const slider = document.getElementById('rp-bar-slider');
     if (slider) {
       slider.disabled = false;
+      slider.max = RP.frames.length - 1;
       slider.addEventListener('input', e => {
         rpBarStop();
-        rpBarRenderFrame(Math.round(+e.target.value / 1000 * (RP.frames.length - 1)));
+        rpBarRenderFrame(+e.target.value);
       });
     }
 
@@ -2158,7 +2196,7 @@ async function fetchIntervalWeather(fn){
 
   let html=`<div class="card"><div class="card-title">${t('weatherTitle')}</div><div class="wx-scroll"><table class="wx-table">`;
   html+=`<tr><th>${t('wxHour')}</th><th></th><th>${t('wxWeather')}</th><th>${t('wxTemp')}</th><th>${t('wxWind')}</th><th>${t('wxGusts')}</th><th>${t('wxWave')}</th>`;
-  const hasMeasured=hours.some(w=>w.measuredTWS!==null||w.measuredTemp!==null);
+  const hasMeasured=hours.some(w=>w.measuredTWS!==null||w.measuredTemp!==null||w.measuredTWD!=null);
   if(hasMeasured) html+=`<th>${t('wxMeasured')}</th><th>${t('wxDelta')}</th>`;
   html+='</tr>';
 
@@ -2183,6 +2221,7 @@ async function fetchIntervalWeather(fn){
     if(hasMeasured){
       let measStr='';
       if(w.measuredTWS!==null) measStr+=`${nf(cvtWind(w.measuredTWS),1)}${uWind()}`;
+      if(w.measuredTWD!=null) measStr+=(measStr?' ':'')+windArrow(w.measuredTWD);
       if(w.measuredTemp!==null) measStr+=(measStr?' · ':'')+`${nf(cvtTemp(w.measuredTemp),1)}${uTemp()}`;
       html+=`<td class="wx-meas">${measStr||'—'}</td>`;
       let diffStr='';

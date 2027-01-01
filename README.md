@@ -8,7 +8,19 @@ Fork created to improve the current version. I sail a catamaran so need logging 
 
 A complete sailing logbook as a SignalK plugin. It runs on a Raspberry Pi and is used as a mobile-first web app (PWA) from any phone, tablet or laptop on the boat's network.
 
-> Existing installations keep their legacy data directory and storage format unchanged. This package uses the plugin id `signalk-flemishbend-logbook` and remains compatible with `signalk-nmea0183-logger` configuration and log data.
+> Upgrading from `signalk-nmea0183-logger`? Your logbook stays where it is and keeps its format. Read [migration](docs/migration.md) first.
+
+## Documentation
+
+- [Configuration](docs/configuration.md): all settings, defaults and an example
+- [Data formats](docs/data-formats.md): files, log lines, sentences, timestamps
+- [Migration](docs/migration.md): upgrading and changes that affect existing data
+- [Testing](docs/testing.md): automated tests and replay testing
+- [Architecture](docs/architecture.md): design, status and planned work
+
+## Requirements
+
+A Signal K server, and a data source delivering NMEA0183 or Signal K data. Running the tests needs Node.js 22 or later.
 
 ## Features
 
@@ -22,7 +34,7 @@ A complete sailing logbook as a SignalK plugin. It runs on a Raspberry Pi and is
 
 ### Tracks, trips and voyages
 - GPS track with SOG/COG, distance, duration, average and maximum speed
-- Map with the track, event markers and OpenSeaMap overlay; track replay on the map with a slider
+- Map with the track, event markers and OpenSeaMap overlay; track replay on the map with a slider and a table of the previous, selected and next track point (position, trip log, SOG, COG, STW, heading, true and apparent wind, distance)
 - Depth tracking with the shallowest point marked; own-vessel AIS (VDO) as track fallback when the GPS drops out
 - Time breakdown per day: sailing, at anchor, moored
 - **Voyages**: group logs into voyages (or let the plugin detect them), combined statistics, per-day breakdown with best distance/speed, voyage notes
@@ -175,71 +187,43 @@ Key settings:
 
 Everything else (language, units, theme, timezone) is set per device in the web app under Settings.
 
-### Historical timestamps
+### SignalK mode
 
-In **SignalK universal** input mode, an observation timestamp supplied by the Signal K delta is preserved for historical replay. This timestamp is used as the primary trackpoint time and for RMC/GPS date fields in generated NMEA sentences.
+Points are recorded with their observation time, so a replayed trip is filed under its own dates. The sample interval is counted in that time. Wind over ground is logged and shown as TWS and TWD. Details: [data formats](docs/data-formats.md#sentences-generated-in-signalk-mode).
 
-The plugin distinguishes:
+## Troubleshooting
 
-- **Observation timestamp:** the timestamp attached to the Signal K value or delta. It is used for historical trackpoints and replay calculations.
-- **Delta timestamp:** the timestamp supplied on a Signal K update.
-- **Reception timestamp:** the local wall-clock time at which the plugin received a value. It is used only for operational timers and fallback behavior.
-- **Inferred timestamp:** the reception timestamp when no valid observation or delta timestamp is available. This is marked as an inferred fallback.
+- **Nothing is logged:** open the plugin configuration and save it once, so the sentence filter defaults are stored. Check the plugin status line in Signal K.
+- **No tracks in SignalK mode:** records are only written when new positions arrive on `navigation.position`.
+- **Logbook empty after upgrading:** see [migration](docs/migration.md).
+- **Replayed trip shows today's date:** use SignalK mode; NMEA0183 mode stamps the reception time.
 
-Historical replay writes into a log file named from the observation date rather than the current server date. This prevents replay from overwriting the live log. If a timestamp is missing, the plugin uses reception time and logs the fallback as inferred.
+## Known limitations
+
+- One engine and one fuel tank.
+- Trackpoints cannot be edited and pictures cannot be attached.
+- Replaying the same period twice duplicates its lines.
+
+The full list is in [architecture](docs/architecture.md#known-problems).
 
 ## File structure
 
 ```
 signalk-flemishbend-logbook/
-├── index.js              Plugin lifecycle, HTTP server, APIs
-├── package.json
-├── lib/
-│   ├── checksum.js       NMEA XOR checksum validation
-│   ├── constants.js      Named constants (no magic numbers)
-│   ├── parser.js         NMEA sentence parser + stats
-│   ├── events.js         Event detectors (course, wind, engine, battery)
-│   ├── engine.js         Engine timeline (auto + manual runs, hour meter)
-│   ├── export.js         GPX + CSV export generators
-│   ├── i18n.js           Language loading, tr(), number formatting
-│   ├── tiles.js          Map tile cache
-│   ├── backup.js         Back-up and restore
-│   ├── zipstream.js      Streaming ZIP writer for the log download
-│   └── weather.js        Open-Meteo weather API
-├── lang/                 en.json, nl.json, README.md (one file per language)
-├── scripts/check-lang.js Missing/unknown keys per language
-├── public/
-│   ├── app.html          HTML shell
-│   ├── app.css           All styling + themes
-│   ├── app.js            Frontend application
-│   └── sw.js             Service worker for offline
-└── test/
-    ├── engine.test.js    Engine timeline, midnight crossing, open runs
-    ├── parser.test.js    Parser unit tests
-    └── fixtures/
+├── index.js       Plugin lifecycle, input handling, HTTP server, APIs
+├── lib/           Parser, timestamps, engine, weather, export, back-up
+├── lang/          en.json, nl.json, README.md (one file per language)
+├── public/        Web app
+├── scripts/       Language file check
+├── docs/          Documentation
+└── test/          Automated tests
 ```
+
+Module details are in [architecture](docs/architecture.md#components).
 
 ## Data storage
 
-Legacy installations retain data in `~/.signalk/plugin-config-data/signalk-nmea0183-logger/nmea0183-logs/`.
-New installations use the package/plugin data directory `~/.signalk/plugin-config-data/signalk-flemishbend-logbook/nmea0183-logs/`.
-The `nmea0183-*` filenames and JSON sidecars are preserved in both cases:
-
-| File | Content |
-|---|---|
-| `nmea0183_YYYY-MM-DD.log` | Raw NMEA sentences with timestamps |
-| `nmea0183_YYYY-MM-DD.log.gz` | Compressed older logs |
-| `nmea0183_YYYY-MM-DD.stats.json` | Cached parse results |
-| `nmea0183_YYYY-MM-DD.events.json` | Manual events and notes |
-| `voyages.json` | Voyage definitions |
-| `engine.json` | Engine, fuel, maintenance data |
-| `engine-auto-runs.json` | Index of RPM-detected engine runs (rebuilt automatically) |
-| `crew.json` | Crew list |
-| `places.json` | Named places |
-| `harbors.json` | Harbor database (optional override; uses built-in defaults if absent) |
-| `tile-cache/` | Cached map tiles |
-| `backups/` | Saved back-ups (`backup-*.json`, `pre-restore-*.json`) |
-| `lang/` | Your own language files (optional) |
+Logs are stored in `~/.signalk/plugin-config-data/signalk-flemishbend-logbook/nmea0183-logs/`, unless you set a **Log Directory**. One NMEA0183 file per UTC date, with JSON files for events, notes, engine data, crew, voyages and places. See [data formats](docs/data-formats.md#files).
 
 ## API
 
@@ -271,7 +255,7 @@ The `nmea0183-*` filenames and JSON sidecars are preserved in both cases:
 
 ### SignalK router (authenticated)
 Read-only endpoints are available at `/plugins/signalk-flemishbend-logbook/api/...`.
-The legacy `/plugins/signalk-nmea0183-logger/api/...` router path may remain available while migrating an existing installation.
+Scripts that used `/plugins/signalk-nmea0183-logger/api/...` need the new path.
 
 ## Roadmap
 

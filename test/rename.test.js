@@ -3,8 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const C = require('../lib/constants');
+const { resolveDefaultLogDir } = require('../lib/datadir');
 
 const root = path.join(__dirname, '..');
 
@@ -37,6 +39,32 @@ test('PWA and HTML names use the new application name', () => {
   assert.strictEqual(manifest.short_name, 'signalk-flemishbend-logbook');
   assert.match(html, /<title>signalk-flemishbend-logbook<\/title>/);
   assert.match(html, /id="app-title".*signalk-flemishbend-logbook/);
+});
+
+test('the previous installation\'s logbook stays in use without being moved', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'signalk-datadir-'));
+  const dataDir = path.join(root, 'signalk-flemishbend-logbook');
+  const own = path.join(dataDir, 'nmea0183-logs');
+  const legacy = path.join(root, 'signalk-nmea0183-logger', 'nmea0183-logs');
+  const resolve = () => resolveDefaultLogDir(dataDir, 'nmea0183-logs');
+  try {
+    assert.strictEqual(resolve().dir, own); // new installation
+
+    fs.mkdirSync(legacy, { recursive: true });
+    fs.writeFileSync(path.join(legacy, 'nmea0183_2026-06-15.log'), 'x');
+    assert.strictEqual(resolve().dir, legacy); // upgrade
+
+    // A start of the renamed plugin may have left self-made files behind
+    fs.mkdirSync(own, { recursive: true });
+    fs.writeFileSync(path.join(own, 'engine-auto-runs.json'), '{}');
+    assert.strictEqual(resolve().dir, legacy);
+
+    fs.writeFileSync(path.join(own, 'voyages.json'), '[]');
+    assert.deepStrictEqual(resolve(), { dir: own, usingLegacy: false, ignoredLegacyDir: legacy });
+    assert.ok(fs.existsSync(path.join(legacy, 'nmea0183_2026-06-15.log')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('existing storage names and configuration keys remain unchanged', () => {

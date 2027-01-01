@@ -34,6 +34,11 @@
     "public/",
     "icon.svg",
     "README.md",
+    "docs/architecture.md",
+    "docs/configuration.md",
+    "docs/data-formats.md",
+    "docs/migration.md",
+    "docs/testing.md",
     "LICENSE"
   ],
   "dependencies": {

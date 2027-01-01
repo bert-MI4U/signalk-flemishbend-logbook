@@ -16,6 +16,7 @@ const {
 const { LANG, tr, trRaw, fmtNum, eventText, localizeEvents, loadLanguages } = require('./lib/i18n');
 const { createTileCache } = require('./lib/tiles');
 const BACKUP = require('./lib/backup');
+const { resolveDefaultLogDir } = require('./lib/datadir');
 const { writeZip } = require('./lib/zipstream');
 const PKG_VERSION = (() => { try { return require('./package.json').version; } catch (e) { return null; } })();
 
@@ -75,22 +76,27 @@ module.exports = function (app) {
   // ── Delta input system (SignalK universal mode) ──────────────────
   let deltaState = {};   // accumulated latest values from SignalK
   let deltaMetadata = {}; // path -> observation/delta/reception/source metadata
-  let deltaInterval = null;
   let deltaUnsubscribes = [];
+  let pendingPositionTime = null; // observation time (ms) of a position not yet written
+  let recordedPositionTime = null;
 
 
   function pad2(n) { return String(Math.floor(n)).padStart(2, '0'); }
   function pad3(n) { return String(Math.floor(n)).padStart(3, '0'); }
 
+  // NMEA (D)DDMM.MMMM; rounding before the split avoids "60.0000" minutes
+  function degMin(value) {
+    const total = Math.round(Math.abs(value) * 600000) / 10000;
+    const d = Math.floor(total / 60);
+    return { d, m: (total - d * 60).toFixed(4).padStart(7, '0') };
+  }
   function latToNmea(lat) {
-    const d = Math.floor(Math.abs(lat));
-    const m = (Math.abs(lat) - d) * 60;
-    return `${pad2(d)}${m.toFixed(4)},${lat >= 0 ? 'N' : 'S'}`;
+    const { d, m } = degMin(lat);
+    return `${pad2(d)}${m},${lat >= 0 ? 'N' : 'S'}`;
   }
   function lonToNmea(lon) {
-    const d = Math.floor(Math.abs(lon));
-    const m = (Math.abs(lon) - d) * 60;
-    return `${pad3(d)}${m.toFixed(4)},${lon >= 0 ? 'E' : 'W'}`;
+    const { d, m } = degMin(lon);
+    return `${pad3(d)}${m},${lon >= 0 ? 'E' : 'W'}`;
   }
 
   const R2D = C.R2D;
@@ -128,6 +134,21 @@ module.exports = function (app) {
       const hdg = (s.headingMag * R2D).toFixed(1);
       const variation = s.variation !== undefined ? (Math.abs(s.variation * R2D)).toFixed(1) + ',' + (s.variation >= 0 ? 'E' : 'W') : ',';
       sentences.push(generateChecksum(`$IIHDG,${hdg},,${variation}`));
+    }
+
+    // MWD — wind over ground, only if observed close to this position (no carry-forward)
+    const windWindowMs = Math.max(config.deltaIntervalSec || 10, 60) * 1000;
+    const freshWind = skPath => {
+      const time = chooseObservationTimestamp(deltaMetadata[skPath]);
+      return !!time && Math.abs(time.getTime() - Date.parse(sentenceTimestamp)) <= windWindowMs;
+    };
+    const windDir = freshWind('environment.wind.directionTrue') ? s.twd : undefined;
+    const windSpeed = freshWind('environment.wind.speedOverGround') ? s.windSog : undefined;
+    if (windDir !== undefined || windSpeed !== undefined) {
+      const dir = windDir !== undefined ? (windDir * R2D).toFixed(1) : '';
+      const kn = windSpeed !== undefined ? (windSpeed * MS2KN).toFixed(1) : '';
+      const ms = windSpeed !== undefined ? windSpeed.toFixed(1) : '';
+      sentences.push(generateChecksum(`$IIMWD,${dir},T,,M,${kn},N,${ms},M`));
     }
 
     // MWV — true wind
@@ -203,6 +224,11 @@ module.exports = function (app) {
       sentences.push(generateChecksum(`$IIVHW,${hdg},T,,M,${kn},N,,K`));
     }
 
+    // VLW — trip log from the instruments
+    if (s.tripLog !== undefined) {
+      sentences.push(generateChecksum(`$IIVLW,,N,${(s.tripLog / 1852).toFixed(2)},N`));
+    }
+
     // XDR fuel level
     if (s.fuelLevel !== undefined) {
       const pct = Math.round(s.fuelLevel * 100);
@@ -231,14 +257,44 @@ module.exports = function (app) {
     }
   }
 
+  function flushPosition() {
+    if (pendingPositionTime === null) return;
+    recordedPositionTime = pendingPositionTime;
+    pendingPositionTime = null;
+    generateDeltaSentences();
+  }
+
+  /**
+   * Record each new position at most once per sample interval of observation time,
+   * so accelerated replay keeps its points and a silent GPS is not logged repeatedly.
+   */
+  function onPosition(value, meta) {
+    const time = chooseObservationTimestamp(meta).getTime();
+    // Write the previous point before its values are overwritten
+    if (pendingPositionTime !== null && pendingPositionTime !== time) flushPosition();
+
+    deltaState.lat = value.latitude;
+    deltaState.lon = value.longitude;
+    deltaMetadata['navigation.position'] = meta;
+
+    const intervalMs = (config.deltaIntervalSec || 10) * 1000;
+    const toleranceMs = Math.min(500, intervalMs * 0.1);
+    // Math.abs: a replay restarted from an earlier moment must be recorded too
+    if (recordedPositionTime !== null && Math.abs(time - recordedPositionTime) < intervalMs - toleranceMs) return;
+    if (pendingPositionTime === null) setImmediate(flushPosition); // after the rest of the delta
+    pendingPositionTime = time;
+  }
+
   /**
    * Start SignalK delta input mode: subscribe to self paths via streambundle,
-   * accumulate state, and periodically generate NMEA0183 sentences.
+   * accumulate state, and generate NMEA0183 sentences for each recorded position.
    * Also sets up hybrid AIS passthrough (raw VDM + SignalK vessels polling).
    */
   function startDeltaInput() {
     deltaState = {};
     deltaMetadata = {};
+    pendingPositionTime = null;
+    recordedPositionTime = null;
     const bus = app.streambundle;
     if (!bus) {
       app.error('SignalK streambundle not available — falling back to NMEA0183');
@@ -248,7 +304,11 @@ module.exports = function (app) {
     }
 
     const pathMap = {
-      'navigation.position':             v => { if (v) { deltaState.lat = v.latitude; deltaState.lon = v.longitude; } },
+      'navigation.position':              onPosition,
+      'environment.wind.speedOverGround': v => { deltaState.windSog = v; },
+      'environment.wind.directionTrue':   v => { deltaState.twd = v; },
+      'propulsion.0.revolutions':         v => { deltaState.rpm = v * 60; }, // Hz to RPM
+      'electrical.batteries.0.voltage':   v => { deltaState.batteryVoltage = v; },
       'navigation.speedOverGround':       v => { deltaState.sog = v; },
       'navigation.courseOverGroundTrue':   v => { deltaState.cog = v; },
       'navigation.headingMagnetic':       v => { deltaState.headingMag = v; },
@@ -264,6 +324,7 @@ module.exports = function (app) {
       'environment.water.temperature':    v => { deltaState.waterTemp = v; },
       'environment.outside.pressure':     v => { deltaState.pressure = v; },
       'navigation.speedThroughWater':     v => { deltaState.stw = v; },
+      'navigation.trip.log':              v => { deltaState.tripLog = v; },
       'navigation.gnss.satellites':       v => { deltaState.satellites = v; },
       'tanks.fuel.0.currentLevel':        v => { deltaState.fuelLevel = v; },
       'electrical.batteries.0.current':   v => { deltaState.batteryCurrent = v; },
@@ -274,66 +335,23 @@ module.exports = function (app) {
 
     for (const [skPath, handler] of Object.entries(pathMap)) {
       try {
-        const stream = bus.getSelfStream(skPath);
+        // The bus carries each value with its own timestamp; getSelfPath still
+        // holds the previous one while a delta is being delivered
+        const stream = bus.getSelfBus(skPath);
         if (stream) {
-          deltaUnsubscribes.push(stream.onValue((v, ...args) => {
-            if (v !== null && v !== undefined) {
-              const receptionTimestamp = new Date();
-              let state = null;
-              try {
-                state = typeof app.getSelfPath === 'function' ? app.getSelfPath(skPath) : null;
-              } catch (e) { state = null; }
-              if ((!state || !state.timestamp) && args[0]) {
-                state = { timestamp: args[0], value: v };
-              }
-              const meta = timestampFromSignalKState(state, receptionTimestamp);
-              deltaMetadata[skPath] = meta;
-              handler(v);
-            }
+          deltaUnsubscribes.push(stream.onValue(delta => {
+            if (delta.isMeta || delta.value === null || delta.value === undefined) return;
+            // publishTripStats() writes our own trip.log; only log the instruments'
+            if (skPath === 'navigation.trip.log' && delta.$source === plugin.id) return;
+            const meta = timestampFromSignalKState(delta, new Date());
+            if (skPath !== 'navigation.position') deltaMetadata[skPath] = meta;
+            handler(delta.value, meta);
           }));
         }
       } catch (e) { app.debug(`Delta: could not subscribe to ${skPath}: ${e.message}`); }
     }
 
-    // Subscribe to propulsion RPM (dynamic path)
-    try {
-      const propStream = bus.getSelfStream('propulsion.0.revolutions');
-      if (propStream) {
-        deltaUnsubscribes.push(propStream.onValue(v => {
-          if (v !== null && v !== undefined) {
-            deltaState.rpm = v * 60; // Hz to RPM
-            let state = null;
-            try { state = app.getSelfPath('propulsion.0.revolutions'); } catch (e) {}
-            deltaMetadata['propulsion.0.revolutions'] =
-              timestampFromSignalKState(state, new Date());
-          }
-        }));
-      }
-    } catch (e) { app.debug(`Delta: propulsion subscribe failed: ${e.message}`); }
-
-    // Subscribe to battery voltage (dynamic path)
-    try {
-      const battStream = bus.getSelfStream('electrical.batteries.0.voltage');
-      if (battStream) {
-        deltaUnsubscribes.push(battStream.onValue(v => {
-          if (v !== null && v !== undefined) {
-            deltaState.batteryVoltage = v;
-            let state = null;
-            try { state = app.getSelfPath('electrical.batteries.0.voltage'); } catch (e) {}
-            deltaMetadata['electrical.batteries.0.voltage'] =
-              timestampFromSignalKState(state, new Date());
-          }
-        }));
-      }
-    } catch (e) { app.debug(`Delta: battery subscribe failed: ${e.message}`); }
-
-    // Periodic sentence generation
     const intervalSec = config.deltaIntervalSec || 10;
-    deltaInterval = setInterval(() => {
-      if (deltaState.lat !== undefined) { // Only generate if we have position
-        generateDeltaSentences();
-      }
-    }, intervalSec * 1000);
 
     // Hybrid: also capture raw AIS + DSC sentences (not available via delta stream)
     const aisPassthrough = function(s) {
@@ -390,7 +408,7 @@ module.exports = function (app) {
       deltaUnsubscribes.push(() => clearInterval(aisCheckInterval));
     } catch (e) { app.debug(`Delta: AIS vessel subscribe failed: ${e.message}`); }
 
-    app.debug(`Delta input started: ${Object.keys(pathMap).length + 2} paths, interval ${intervalSec}s + AIS/DSC hybrid`);
+    app.debug(`Delta input started: ${Object.keys(pathMap).length} paths, interval ${intervalSec}s + AIS/DSC hybrid`);
     unsubscribe = stopDeltaInput;
   }
 
@@ -400,7 +418,7 @@ module.exports = function (app) {
       catch (e) {}
     }
     deltaUnsubscribes = [];
-    if (deltaInterval) { clearInterval(deltaInterval); deltaInterval = null; }
+    pendingPositionTime = null;
     deltaState = {};
   }
 
@@ -3238,13 +3256,12 @@ module.exports = function (app) {
             return;
           }
           if (action === 'replay') {
-            // Return a time-synchronised 1Hz replay dataset for the slider.
-            // All series are merged into a single array of per-second frames:
-            //   [{t, sog, stw, tws, aws, twa, awa, depth, cog, lat, lon}]
-            // t is epoch ms (integer, compact). Missing values are null.
-            // Response is gzip-compressed JSON (Accept-Encoding: gzip supported).
+            // Return one frame per track point (full resolution) for the slider and table:
+            //   [{t, lat, lon, sog, cog, stw, hdg, tws, twd, aws, awa, twa, depth, log, dist}]
+            // t is epoch ms; log is the instrument trip log and dist the distance
+            // since the start of the track (both nm). Missing values are null.
             //
-            // Cache: uses the series cache (same parse as /series).
+            // Cache: kept with the series cache.
             // First request: full async parse (~2-10s). Subsequent: ~50ms.
 
             // Check series cache first
@@ -3255,57 +3272,7 @@ module.exports = function (app) {
             }
 
             const buildReplayFrames = (full) => {
-              // Build a time-indexed map: ms → {sog,stw,tws,aws,twa,awa,depth,cog,lat,lon}
-              // Use the raw series (up to SERIES_MAX points each) and merge by nearest second
-              const frameMap = new Map(); // ms → frame object
-
-              const upsert = (ts, key, val) => {
-                if (!ts || val === null || val === undefined) return;
-                const ms = new Date(ts).getTime();
-                const sec = Math.floor(ms / 1000) * 1000; // floor to second
-                if (!frameMap.has(sec)) frameMap.set(sec, { t: sec });
-                frameMap.get(sec)[key] = val;
-              };
-
-              // Push each raw series point into the frame map
-              const series = [
-                ['sogSeries', 'sog'], ['stwSeries', 'stw'],
-                ['twsSeries', 'tws'], ['awsSeries', 'aws'],
-                ['twaSeries', 'twa'], ['awaSeries', 'awa'],
-                ['depthSeries', 'depth']
-              ];
-              for (const [seriesKey, frameKey] of series) {
-                for (const pt of (full[seriesKey] || [])) {
-                  upsert(pt.t, frameKey, pt.v);
-                }
-              }
-
-              // Track: lat/lon/cog from track array
-              for (const pt of (full.track || [])) {
-                if (!pt.time) continue;
-                const ms = new Date(pt.time).getTime();
-                const sec = Math.floor(ms / 1000) * 1000;
-                if (!frameMap.has(sec)) frameMap.set(sec, { t: sec });
-                const frame = frameMap.get(sec);
-                if (pt.lat !== undefined) frame.lat = pt.lat;
-                if (pt.lon !== undefined) frame.lon = pt.lon;
-                if (pt.cog != null) frame.cog = pt.cog;
-                if (pt.sog !== null && pt.sog !== undefined && !frame.sog) frame.sog = pt.sog;
-              }
-
-              // Sort by time, return as array
-              const frames = Array.from(frameMap.values())
-                .sort((a, b) => a.t - b.t);
-
-              // Forward-fill missing values
-              const last = {};
-              const FILL_KEYS = ['sog','stw','tws','aws','twa','awa','depth','lat','lon','cog'];
-              for (const frame of frames) {
-                for (const k of FILL_KEYS) {
-                  if (frame[k] !== undefined) last[k] = frame[k];
-                  else if (last[k] !== undefined) frame[k] = last[k];
-                }
-              }
+              const frames = full.rows || [];
 
               // Calculate bearing from position if COG still missing
               for (let i = 0; i < frames.length; i++) {
@@ -3338,7 +3305,7 @@ module.exports = function (app) {
             }
 
             // Cache cold — parse async
-            parseLogFileAsync(fp, config, t, {}).then(full => {
+            parseLogFileAsync(fp, config, t, { rows: true }).then(full => {
               const replayResult = buildReplayFrames(full);
               // Store in series cache alongside other series data
               full._replayFrames = replayResult;
@@ -3584,7 +3551,15 @@ module.exports = function (app) {
     config = flattenConfig(o || {}); sentenceStats = {}; throttledCount = 0; dedupCount = 0;
     hasRMC = false; currentFilePart = 0; currentFileSize = 0;
 
-    const defaultLogDir = path.join(app.getDataDirPath(), 'nmea0183-logs');
+    const defaults = resolveDefaultLogDir(app.getDataDirPath(), 'nmea0183-logs');
+    const defaultLogDir = defaults.dir;
+    if (!config.logDirectory && defaults.usingLegacy) {
+      app.debug(`Using the existing logbook of the previous installation: ${defaultLogDir}`);
+    }
+    if (!config.logDirectory && defaults.ignoredLegacyDir) {
+      app.error(`${C.APP_NAME}: older logbook data in ${defaults.ignoredLegacyDir} is not shown, ` +
+        `because ${defaultLogDir} already holds data`);
+    }
 
     // If a custom log directory is configured (e.g. a USB stick mount point),
     // verify its PARENT exists before trusting it — a missing parent almost
@@ -3833,7 +3808,7 @@ module.exports = function (app) {
     const sentenceGroups = {
       nav:['GGA','GLL','RMC','RMB','VTG','GSA','GSV','ZDA','GNS'],
       compass:['HDG','HDM','HDT'], wind:['MWV','MWD','VWR'],
-      depth:['DBT','DBS','DBK','DPT'], speed:['VHW'],
+      depth:['DBT','DBS','DBK','DPT'], speed:['VHW','VLW'],
       wpt:['APB','BOD','BWC','BWR','RTE','WPL','XTE','XDR'],
       ap:['RSA','RPM'], env:['MTW','MTA','MMB','MDA'],
       ais:['VDM','VDO'], misc:['TXT','TTM','TLL']
@@ -3854,7 +3829,7 @@ module.exports = function (app) {
       description:'Public API on separate port (default 3033). Delete requires SignalK login.',
       properties: {
         inputSource: { type:'string', title:'Input Source', description:'NMEA0183: log raw sentences. SignalK: log from SignalK data model (works with NMEA2000, etc.)', default:'nmea0183', enum:['nmea0183','signalk'], enumNames:['NMEA0183 (direct)','SignalK (universal)'] },
-        deltaIntervalSec: { type:'number', title:'SignalK Sample Interval (sec)', description:'How often to write sentences from SignalK data. Only used in SignalK mode. Default: 10', default:10 },
+        deltaIntervalSec: { type:'number', title:'SignalK Sample Interval (sec)', description:'Minimum time between recorded positions, measured in GPS (observation) time, so accelerated replays keep all points. Only used in SignalK mode. Default: 10', default:10 },
         displayTitle: { type:'string', title:'Display Title', description:'Shown in the header. Default: ' + C.APP_TITLE_DEFAULT, default: C.APP_TITLE_DEFAULT },
         logDirectory: { type:'string', title:'Log Directory', description:'Leave empty for default.', default:'' },
         apiPort: { type:'number', title:'Public API Port', description:'Default: 3033', default:3033 },

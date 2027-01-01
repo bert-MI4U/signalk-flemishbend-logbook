@@ -16,7 +16,7 @@ You do not have to translate everything: a missing key shows the English text.
 
 Put the file in `lang/` inside your log directory instead
 (on the Pi: `~/.signalk/plugin-config-data/signalk-flemishbend-logbook/nmea0183-logs/lang/`,
-or the legacy `~/.signalk/plugin-config-data/signalk-nmea0183-logger/nmea0183-logs/lang/`,
+or, after upgrading, `~/.signalk/plugin-config-data/signalk-nmea0183-logger/nmea0183-logs/lang/`,
 or the folder on your USB stick).
 It survives plugin updates. A file there with the same code as a shipped language
 overrides it key by key, so you can also correct a single word in `nl` without touching the plugin.
